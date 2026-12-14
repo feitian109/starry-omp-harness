@@ -11,6 +11,41 @@ git clone https://github.com/feitian109/starry-omp-harness
 printf '\n/starry-omp-harness/\n' >> "$(git rev-parse --git-path info/exclude)"
 ```
 
+## 使用 Docker 运行（免安装宿主机环境）
+
+如果宿主机不想手动安装 Rust、QEMU、musl 交叉编译器或 `e2fsprogs`，可以直接使用 TGOSKits 官方容器镜像 `ghcr.io/rcore-os/tgoskits-container:latest`（内置全部依赖）。每次命令都会以 `docker run --rm` 启动一次性容器，退出自动清理，并通过本地 `.cache/` 持久化 Cargo、rootfs 压缩包与 OMP 缓存：
+
+```sh
+cd starry-omp-harness
+
+# 1. 在容器内运行 C 探针基线对照
+make docker-test-host
+
+# 2. 在容器内启动 StarryOS QEMU 交互终端（自动支持 .env）
+make docker-run
+
+# 3. 在容器内运行批量兼容性测试（同样支持 SUITE / TIMEOUT / ARGS）
+make docker-test SUITE=00,01 TIMEOUT=180
+make docker-test SUITE=02 ARGS='--with-api'
+
+# 4. 进入容器交互式 shell 调试
+make docker-shell
+```
+
+如果 `starry-omp-harness` 与 `tgoskits` 不在父子目录关系（例如平级目录），只需通过 `TGOSKITS_ROOT` 指定路径：
+
+```sh
+make docker-run TGOSKITS_ROOT=/path/to/tgoskits
+CARGO_PROFILE_RELEASE_LTO=off make docker-test TGOSKITS_ROOT=/path/to/tgoskits SUITE=00
+```
+
+Docker 模式说明：
+
+- **KVM 加速**：宿主机存在 `/dev/kvm` 时自动挂载并附加 KVM 组权限；无 KVM 时自动回退到 TCG。
+- **`/dev/shm` 与 `.env` 安全**：默认分配 `--shm-size=2g`（可通过 `DOCKER_SHM_SIZE` 调整）以容纳无名 FD rootfs；`.env` 不会通过 `-e` 传入容器环境变量，仍由容器内脚本直接读取并经 `/dev/shm` 注入。
+- **文件权限**：默认以当前宿主机 UID:GID 运行，避免在本地留下 `root` 属主文件；若你的 `tgoskits/target` 此前由 root 容器生成，可先执行 `sudo chown -R $(id -u):$(id -g) /path/to/tgoskits/target` 或临时传入 `DOCKER_USER=0:0`。
+- **代理透传**：自动透传 `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`；在 Linux 上检测到 `127.0.0.1`/`localhost` 代理时自动启用 `--network host`（也可用 `DOCKER_NETWORK` 显式指定）。
+
 ## 运行
 
 ```sh
