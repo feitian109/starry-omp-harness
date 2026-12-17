@@ -1,29 +1,27 @@
-#!/usr/bin/env python3
 """Host-side QEMU batch test runner for starry-omp-harness."""
 
-import argparse
 import datetime
 import fcntl
 import json
 import os
-import pathlib
 import pty
 import re
 import select
+import shlex
 import signal
 import struct
 import subprocess
 import sys
 import termios
 import time
+from pathlib import Path
 
-ANSI_RE = re.compile(
-    r"\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|\[[0-9;?]*[ -/]*[@-~]|[@-Z\\-_])"
-)
+from .config import workspace
+from .qemu import command
+
+ANSI_RE = re.compile(r"\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|\[[0-9;?]*[ -/]*[@-~]|[@-Z\\-_])")
 PANIC_RE = re.compile(r"\bpanic(?:ked)?\b", re.IGNORECASE)
 PROMPT_RE = re.compile(r"(?:^|\n)(?:[^\n]{0,80}?)(?:/ # |~ # |root@[^\n#]*# |# )$")
-FD_PATH_RE = re.compile(r"^/(?:proc/(?:self|\d+)|dev)/fd/(\d+)$")
-
 SENTINEL_PREFIX = "@@OMP_TEST|"
 
 
@@ -82,34 +80,6 @@ def terminate_process_group(proc: subprocess.Popen, grace_sec: float = 2.0) -> N
         pass
 
 
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="Boot StarryOS in QEMU over a PTY and run OMP compatibility suites."
-    )
-    parser.add_argument("--tgoskits-root", required=True, help="Path to TGOSKits workspace root")
-    parser.add_argument("--qemu-config", required=True, help="Path to QEMU TOML config")
-    parser.add_argument("--rootfs", required=True, help="Path to rootfs image or /proc/<pid>/fd/<N>")
-    parser.add_argument("--suites", default="all", help="Suite argument passed to run-suite.sh")
-    parser.add_argument("--with-api", action="store_true", help="Enable live API tests inside guest")
-    parser.add_argument("--result-dir", required=True, help="Directory to store logs and summary.json")
-    parser.add_argument("--timeout", type=float, default=300.0, help="Total test run timeout in seconds")
-    parser.add_argument("--boot-timeout", type=float, default=120.0, help="Boot-to-shell timeout in seconds")
-    parser.add_argument("--heartbeat-sec", type=float, default=4.0, help="Interval to send CR while waiting for shell")
-    parser.add_argument("--pass-fd", type=int, action="append", default=[], help="Extra open FDs to inherit")
-    parser.add_argument("--quiet", action="store_true", help="Do not echo guest output to stdout")
-    return parser.parse_args()
-
-
-def detect_pass_fds(rootfs: str, explicit_fds: list[int]) -> tuple[int, ...]:
-    fds = set(fd for fd in explicit_fds if fd > 2)
-    m = FD_PATH_RE.match(rootfs)
-    if m:
-        fd = int(m.group(1))
-        if fd > 2:
-            fds.add(fd)
-    return tuple(sorted(fds))
-
-
 def print_summary_table(summary: dict) -> None:
     print("\n=== StarryOS OMP Test Summary ===")
     results = summary["results"]
@@ -136,46 +106,38 @@ def print_summary_table(summary: dict) -> None:
     print(f"Summary JSON: {summary['logs']['summary_json']}")
 
 
-def main() -> int:
-    args = parse_args()
-
-    result_dir = pathlib.Path(args.result_dir)
+def run(
+    config: Path,
+    image: Path,
+    result_dir: Path,
+    *,
+    suite: str,
+    with_api: bool,
+    timeout: float,
+    boot_timeout: float,
+    quiet: bool = False,
+) -> int:
     result_dir.mkdir(parents=True, exist_ok=True)
     raw_log_path = result_dir / "raw.log"
     clean_log_path = result_dir / "clean.log"
     summary_json_path = result_dir / "summary.json"
 
-    cmd = [
-        "cargo",
-        "xtask",
-        "starry",
-        "qemu",
-        "--arch",
-        "x86_64",
-        "--qemu-config",
-        args.qemu_config,
-        "--rootfs",
-        args.rootfs,
-        "--rootfs-write-policy",
-        "discard",
-    ]
-    pass_fds = detect_pass_fds(args.rootfs, args.pass_fd)
+    cmd = command(config, image)
 
     master_fd, slave_fd = pty.openpty()
     set_pty_size(master_fd)
 
-    started_dt = datetime.datetime.now(datetime.timezone.utc)
+    started_dt = datetime.datetime.now(datetime.UTC)
     start_mono = time.monotonic()
 
     proc = subprocess.Popen(
         cmd,
-        cwd=args.tgoskits_root,
+        cwd=workspace(),
         stdin=slave_fd,
         stdout=slave_fd,
         stderr=slave_fd,
         start_new_session=True,
         close_fds=True,
-        pass_fds=pass_fds,
     )
     os.close(slave_fd)
 
@@ -204,8 +166,8 @@ def main() -> int:
     tail_buf = ""
     last_rx_mono = start_mono
     last_heartbeat_mono = start_mono
-    boot_deadline = start_mono + args.boot_timeout
-    total_deadline = start_mono + args.timeout
+    boot_deadline = start_mono + boot_timeout
+    total_deadline = start_mono + timeout
 
     def process_line(line: str) -> None:
         nonlocal all_done, all_done_rc, panic_detected, panic_line, boot_deadline, total_deadline
@@ -214,8 +176,8 @@ def main() -> int:
             return
         if "[axbuild] cargo build" in stripped and " done " in stripped and not command_sent:
             now = time.monotonic()
-            boot_deadline = now + args.boot_timeout
-            total_deadline = now + args.timeout
+            boot_deadline = now + boot_timeout
+            total_deadline = now + timeout
             return
         if stripped.startswith(SENTINEL_PREFIX):
             parts = stripped.split("|", 5)
@@ -247,7 +209,10 @@ def main() -> int:
             panic_line = stripped
 
     try:
-        with open(raw_log_path, "wb") as raw_f, open(clean_log_path, "w", encoding="utf-8") as clean_f:
+        with (
+            open(raw_log_path, "wb") as raw_f,
+            open(clean_log_path, "w", encoding="utf-8") as clean_f,
+        ):
             while True:
                 now = time.monotonic()
                 if interrupted:
@@ -261,13 +226,16 @@ def main() -> int:
                     timeout_phase = "boot"
                     break
 
-                if not command_sent:
-                    if (now - last_heartbeat_mono) >= args.heartbeat_sec and (now - last_rx_mono) >= 1.5:
-                        try:
-                            os.write(master_fd, b"\n")
-                        except OSError:
-                            pass
-                        last_heartbeat_mono = now
+                if (
+                    not command_sent
+                    and now - last_heartbeat_mono >= 4
+                    and now - last_rx_mono >= 1.5
+                ):
+                    try:
+                        os.write(master_fd, b"\n")
+                    except OSError:
+                        pass
+                    last_heartbeat_mono = now
 
                 remaining = total_deadline - now
                 if not command_sent:
@@ -287,7 +255,7 @@ def main() -> int:
                     raw_f.flush()
 
                     text = chunk.decode("utf-8", errors="replace")
-                    if not args.quiet:
+                    if not quiet:
                         sys.stdout.write(text)
                         sys.stdout.flush()
 
@@ -310,8 +278,10 @@ def main() -> int:
                     if not command_sent and PROMPT_RE.search(tail_buf):
                         command_sent = True
                         boot_time_sec = round(time.monotonic() - start_mono, 3)
-                        api_flag = " --with-api" if args.with_api else ""
-                        guest_cmd = f"sh /opt/omp-tests/run-suite.sh{api_flag} {args.suites}\n"
+                        api_flag = " --with-api" if with_api else ""
+                        guest_cmd = (
+                            f"sh /opt/omp-tests/run-suite.sh{api_flag} {shlex.quote(suite)}\n"
+                        )
                         try:
                             os.write(master_fd, guest_cmd.encode("utf-8"))
                         except OSError:
@@ -357,7 +327,7 @@ def main() -> int:
         signal.signal(signal.SIGINT, old_sigint)
         signal.signal(signal.SIGTERM, old_sigterm)
 
-    finished_dt = datetime.datetime.now(datetime.timezone.utc)
+    finished_dt = datetime.datetime.now(datetime.UTC)
     duration_sec = round(time.monotonic() - start_mono, 3)
 
     counts = {
@@ -385,9 +355,9 @@ def main() -> int:
         "finished_at": finished_dt.isoformat(),
         "duration_sec": duration_sec,
         "boot_time_sec": boot_time_sec,
-        "suites_arg": args.suites,
-        "qemu_config": args.qemu_config,
-        "rootfs": args.rootfs,
+        "suites_arg": suite,
+        "qemu_config": str(config),
+        "rootfs": str(image),
         "command_sent": command_sent,
         "all_done": all_done,
         "all_done_rc": all_done_rc,
@@ -413,7 +383,3 @@ def main() -> int:
 
     print_summary_table(summary)
     return exit_code
-
-
-if __name__ == "__main__":
-    sys.exit(main())

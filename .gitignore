@@ -1,4 +1,16 @@
-/.cache/
-.env
+# Python 虚拟环境与缓存
+.venv/
 __pycache__/
-*.pyc
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+/.ruff_cache/
+
+# 系统文件
+.DS_Store
+
+# 项目配置和缓存
+/.cache/
+/.dev/
+/.dev.toml
+.env

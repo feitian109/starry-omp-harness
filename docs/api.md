@@ -26,16 +26,24 @@ test -e .env || install -m 600 .env.example .env
 | `OMP_MODEL` | 服务商提供的模型 ID，例如 `gpt-4.1-mini` |
 | `OMP_API_KEY` | 与该地址对应的 API 密钥，建议使用限额密钥 |
 
-## 2. 客机启动与验证
+## 2. 密钥的保存范围
 
-在宿主机执行 `make run`。[run.sh](../scripts/run.sh) 将系统盘复制到 `/dev/shm` 上的匿名文件，再将 `models.yml` 和 `config.yml` 写入客机 `/root/.omp/agent/`。基础镜像和 `.cache/` 中的镜像不包含本次配置。
+[镜像管理模块](../harness/image.py)将配置转换为客机 `/root/.omp/agent/` 下的 `models.yml` 和 `config.yml`。是否保存密钥取决于启动方式。
 
-启用配置时，宿主机需提供 Linux `/proc` 和挂载为 tmpfs 的 `/dev/shm`。当前 Alpine 镜像实测每个实例额外占用约 2.4 GiB 共享内存，可用 `df -h /dev/shm` 查看余量。空间不足时启动失败，不会改用磁盘保存密钥。
+### 2.1 临时运行与测试
 
-### 2.1 确认默认模型
+`make run` 在有 `.env` 时自动导入配置。[客机测试](testing.md)默认不导入，需显式执行 `make test SUITE=02 ARGS='--with-api'` 并提供 `.env`。这两种方式都通过 `disposable()` 将系统盘复制到 `/dev/shm` 上的匿名文件后再注入配置，不会把密钥写入基础镜像或缓存镜像。
 
-进入 Shell 后直接运行 `omp`，默认模型为 `starry/<模型 ID>`。可以用 `/model` 查看。发送请求可能产生费用。
+宿主机需提供 Linux `/proc` 和挂载为 tmpfs 的 `/dev/shm`。当前 Alpine 镜像实测每个实例额外占用约 2.4 GiB 共享内存，可用 `df -h /dev/shm` 查看余量。空间不足时启动失败，不会改用磁盘保存密钥。使用[官方容器](environment.md)时可调整 `--shm-size`。
 
-### 2.2 密钥管理
+匿名文件在最后一个持有它的进程关闭文件后释放，tmpfs 仍可能使用交换空间。移走 `.env` 后再次执行 `make run` 即可停用导入。旧版本异常退出留下的 `.cache/run.*` 目录需要单独检查。
 
-`.env` 已被 Git 忽略，但以明文保存在宿主机。客机中的程序也能读取密钥，只在可信环境中使用。匿名文件在写入配置前已移除目录项，最后一个持有它的进程关闭文件后，系统会自动回收空间。tmpfs 仍可能使用交换空间。旧版本异常退出留下的 `.cache/run.*` 目录需要单独检查。移走 `.env` 后再次启动即可停用配置。
+### 2.2 持久化开发盘
+
+`make dev` 和 `make dev-prepare` 默认仅在首次创建[开发盘](development.md)时导入已有的 `.env`。建盘前可在 `.dev.toml` 的 `[omp]` 中设置 `inject_api = false`，或执行 `make dev API=false` 跳过导入。
+
+**移走宿主机的 `.env` 不会删除已有开发盘上的密钥。** 更换或移除密钥时需修改客机配置，并妥善保管含有密钥的开发盘和备份。
+
+## 3. 验证默认模型
+
+进入 StarryOS Shell 后运行 `omp`，用 `/model` 确认默认模型为 `starry/<模型 ID>`。发送请求可能产生费用。`.env` 已被 Git 忽略，但仍以明文保存在宿主机，客机程序也能读取导入的密钥，请仅在可信环境中使用。

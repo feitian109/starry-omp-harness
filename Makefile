@@ -1,48 +1,35 @@
-.PHONY: help prepare run test test-host docker-prepare docker-run docker-test docker-test-host docker-shell
+.PHONY: help prepare run test test-host
 
 SUITE ?= all
 TIMEOUT ?= 300
 ARGS ?=
-DOCKER_IMAGE ?= ghcr.io/rcore-os/tgoskits-container:latest
-DOCKER_SHM_SIZE ?= 2g
-DOCKER_USER ?= auto
-DOCKER_NETWORK ?=
-DOCKER_ARGS ?=
+PYTHON ?= python3
+HARNESS = $(PYTHON) -m harness
 
 help:
+	@echo 'make dev               Start a persistent StarryOS VM (NAME=default MEM=8G SMP=8)'
+	@echo 'make dev-prepare       Initialize a development disk (DISK=64G API=true)'
+	@echo 'make dev-info          Show development disk path and usage'
+	@echo 'make dev-resize        Grow an offline development disk (DISK=128G)'
 	@echo 'make prepare           Download OMP and prepare a private StarryOS image'
 	@echo 'make run               Open the StarryOS shell in QEMU'
 	@echo 'make test              Run OMP compatibility tests in StarryOS QEMU (SUITE=all TIMEOUT=300 ARGS=...)'
 	@echo 'make test-host         Run C syscall/PTY probes directly on host Linux as baseline'
-	@echo 'make docker-prepare    Run prepare inside an ephemeral TGOSKits Docker container'
-	@echo 'make docker-run        Run StarryOS shell in QEMU inside Docker'
-	@echo 'make docker-test       Run OMP compatibility tests inside Docker (SUITE=all TIMEOUT=300 ARGS=...)'
-	@echo 'make docker-test-host  Run C syscall/PTY probes inside Docker Linux as baseline'
-	@echo 'make docker-shell      Open an interactive shell inside the TGOSKits Docker container'
 
-prepare:
-	@bash scripts/prepare.sh
+DEV_TARGETS := dev dev-prepare dev-info dev-resize
+.PHONY: $(DEV_TARGETS)
+# Only explicit make overrides, never ambient short names such as NAME on WSL.
+dev_arg = $(if $(filter command line,$(origin $(1))),--$(2)="$${$(1)}")
+$(DEV_TARGETS):
+	@$(HARNESS) dev $(patsubst dev-%,%,$(filter dev-%,$@)) \
+		$(call dev_arg,NAME,name) $(call dev_arg,DISK,disk) $(call dev_arg,MEM,mem) \
+		$(call dev_arg,SMP,smp) $(call dev_arg,ACCEL,accel) $(call dev_arg,API,api)
 
-run:
-	@bash scripts/run.sh
+prepare run:
+	@$(HARNESS) $@
 
 test:
-	@bash scripts/test.sh --suite "$(SUITE)" --timeout "$(TIMEOUT)" $(ARGS)
+	@$(HARNESS) test --suite "$(SUITE)" --timeout "$(TIMEOUT)" $(ARGS)
 
 test-host:
-	@bash scripts/test.sh --host-only $(ARGS)
-
-docker-prepare:
-	@DOCKER_IMAGE="$(DOCKER_IMAGE)" DOCKER_SHM_SIZE="$(DOCKER_SHM_SIZE)" DOCKER_USER="$(DOCKER_USER)" DOCKER_NETWORK="$(DOCKER_NETWORK)" DOCKER_ARGS="$(DOCKER_ARGS)" bash scripts/docker.sh prepare
-
-docker-run:
-	@DOCKER_IMAGE="$(DOCKER_IMAGE)" DOCKER_SHM_SIZE="$(DOCKER_SHM_SIZE)" DOCKER_USER="$(DOCKER_USER)" DOCKER_NETWORK="$(DOCKER_NETWORK)" DOCKER_ARGS="$(DOCKER_ARGS)" bash scripts/docker.sh run
-
-docker-test:
-	@DOCKER_IMAGE="$(DOCKER_IMAGE)" DOCKER_SHM_SIZE="$(DOCKER_SHM_SIZE)" DOCKER_USER="$(DOCKER_USER)" DOCKER_NETWORK="$(DOCKER_NETWORK)" DOCKER_ARGS="$(DOCKER_ARGS)" bash scripts/docker.sh test --suite "$(SUITE)" --timeout "$(TIMEOUT)" $(ARGS)
-
-docker-test-host:
-	@DOCKER_IMAGE="$(DOCKER_IMAGE)" DOCKER_SHM_SIZE="$(DOCKER_SHM_SIZE)" DOCKER_USER="$(DOCKER_USER)" DOCKER_NETWORK="$(DOCKER_NETWORK)" DOCKER_ARGS="$(DOCKER_ARGS)" bash scripts/docker.sh test-host $(ARGS)
-
-docker-shell:
-	@DOCKER_IMAGE="$(DOCKER_IMAGE)" DOCKER_SHM_SIZE="$(DOCKER_SHM_SIZE)" DOCKER_USER="$(DOCKER_USER)" DOCKER_NETWORK="$(DOCKER_NETWORK)" DOCKER_ARGS="$(DOCKER_ARGS)" bash scripts/docker.sh shell
+	@$(HARNESS) test-host $(ARGS)

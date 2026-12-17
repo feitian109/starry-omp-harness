@@ -1,0 +1,12 @@
+[vm]
+name = "default"
+memory = "8G"
+cpus = 8
+accel = "auto"
+
+[disk]
+size = "64G"
+directory = ".dev"
+
+[omp]
+inject_api = true
