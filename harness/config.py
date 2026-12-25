@@ -18,6 +18,7 @@ FIELDS = {
     "vm.memory": "MEM",
     "vm.cpus": "SMP",
     "vm.accel": "ACCEL",
+    "vm.runner": "RUNNER",
     "disk.size": "DISK",
     "disk.directory": "DIR",
     "omp.inject_api": "API",
@@ -65,6 +66,14 @@ class Dev:
     cpus: int
     accel: str
     api: bool
+    runner: str = "direct"
+
+
+def runner_mode(override: str | None = None) -> str:
+    value = override if override is not None else os.environ.get("DEV_RUNNER", "direct")
+    if value not in {"direct", "xtask"}:
+        raise ValueError("Invalid RUNNER (expected direct or xtask)")
+    return value
 
 
 def development(overrides: dict[str, str], root: Path = ROOT) -> Dev:
@@ -82,6 +91,7 @@ def development(overrides: dict[str, str], root: Path = ROOT) -> Dev:
         "MEM": r"[1-9][0-9]*[MG]",
         "SMP": r"[1-9][0-9]*",
         "ACCEL": r"auto|kvm|tcg",
+        "RUNNER": r"direct|xtask",
         "API": r"true|false",
     }
     for key, pattern in patterns.items():
@@ -98,4 +108,5 @@ def development(overrides: dict[str, str], root: Path = ROOT) -> Dev:
         int(values["SMP"]),
         values["ACCEL"],
         values["API"] == "true",
+        values["RUNNER"],
     )

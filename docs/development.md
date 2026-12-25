@@ -33,7 +33,7 @@ make dev-resize NAME=cpp DISK=128G # 关机后扩容至 128 GiB
 
 ## 2. 开发配置
 
-复制 [配置模板](../.dev.toml.example) 为 `.dev.toml`，只保留需要覆盖的项。优先级从高到低：命令行参数、`DEV_*` 环境变量、`.dev.toml`、模板默认值。下表列出环境变量，对应 TOML 中的 `vm.name`、`disk.directory`、`disk.size`、`vm.memory`、`vm.cpus`、`vm.accel` 和 `omp.inject_api`。
+复制 [配置模板](../.dev.toml.example) 为 `.dev.toml`，只保留需要覆盖的项。优先级从高到低：命令行参数、`DEV_*` 环境变量、`.dev.toml`、模板默认值。下表列出环境变量，对应 TOML 中的 `vm.name`、`disk.directory`、`disk.size`、`vm.memory`、`vm.cpus`、`vm.accel`、`vm.runner` 和 `omp.inject_api`。
 
 | 配置 | 默认值 | 用途 |
 | --- | --- | --- |
@@ -42,6 +42,7 @@ make dev-resize NAME=cpp DISK=128G # 关机后扩容至 128 GiB
 | `DEV_DISK` | `64G` | 初始磁盘容量，已有盘只接受显式 `dev-resize DISK=…` 扩容 |
 | `DEV_MEM` / `DEV_SMP` | `8G` / `8` | 每次启动的内存（M/G）和虚拟 CPU 数 |
 | `DEV_ACCEL` | `auto` | 自动探测 KVM，不可用时用 TCG；也可指定 `kvm` 或 `tcg` |
+| `DEV_RUNNER` | `direct` | QEMU 启动方式：`direct` 构建后直连 `qemu-system-x86_64`（避开 `ostool` WebSocket 转发溢出，按 `Ctrl-A` 后按 `X` 退出）；`xtask` 走 `cargo xtask starry qemu` |
 | `DEV_API` | `true` | 首次建盘时导入已有的 [.env](api.md)，设为 `false` 跳过 |
 
 已有盘的 OMP 配置由客机管理。更改宿主机 `.env` 或设置 `API=false` 不会重写或删除已有配置。默认目录和本地配置已加入 Git 忽略列表。

@@ -12,7 +12,13 @@ def parser() -> argparse.ArgumentParser:
     cli = argparse.ArgumentParser(prog="python3 -m harness")
     commands = cli.add_subparsers(dest="command", required=True)
     commands.add_parser("prepare", help="Prepare a private StarryOS image")
-    commands.add_parser("run", help="Start a disposable StarryOS shell")
+    run = commands.add_parser("run", help="Start a disposable StarryOS shell")
+    run.add_argument(
+        "--runner",
+        choices=("direct", "xtask"),
+        default=None,
+        help="QEMU launch mode: direct (default) or xtask",
+    )
     dev = commands.add_parser("dev", help="Manage persistent environments")
     dev.add_argument(
         "action", nargs="?", choices=("run", "prepare", "info", "resize"), default="run"
@@ -39,7 +45,7 @@ def main() -> int:
     if args.command == "prepare":
         print(image.prepare())
     elif args.command == "run":
-        qemu.run()
+        qemu.run(config.runner_mode(args.runner))
     elif args.command == "dev":
         overrides = {key: vars(args)[key] for key in config.FIELDS.values() if key in vars(args)}
         if args.action == "resize" and "DISK" not in overrides:

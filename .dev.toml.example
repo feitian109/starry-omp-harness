@@ -3,6 +3,7 @@ name = "default"
 memory = "8G"
 cpus = 8
 accel = "auto"
+runner = "direct"
 
 [disk]
 size = "64G"

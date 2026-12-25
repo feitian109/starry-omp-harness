@@ -19,30 +19,70 @@ class HarnessTests(unittest.TestCase):
     def test_existing_environment_and_override_order(self):
         shutil.copy(config.ROOT / ".dev.toml.example", self.root)
         (self.root / ".dev.toml").write_text(
-            '[vm]\nname = "rust"\ncpus = 6\nmemory = "4G"\naccel = "tcg"\n'
+            '[vm]\nname = "rust"\ncpus = 6\nmemory = "4G"\naccel = "tcg"\nrunner = "xtask"\n'
             "[omp]\ninject_api = false\n"
         )
-        os.environ.update(NAME="ambient", DEV_MEM="6G", DEV_DISK="16G")
+        os.environ.update(NAME="ambient", DEV_MEM="6G", DEV_DISK="16G", DEV_RUNNER="direct")
         dev = config.development({"DISK": "24G"}, self.root)
         self.assertEqual(dev.directory, self.root / ".dev/rust")
         self.assertFalse(dev.api)
         self.assertEqual(dev.size, 24 << 30)
+        self.assertEqual(dev.runner, "direct")
+        dev_xtask = config.development({"DISK": "24G", "RUNNER": "xtask"}, self.root)
+        self.assertEqual(dev_xtask.runner, "xtask")
         args = tomllib.loads(qemu.configured(dev))["args"]
         self.assertEqual(args[args.index("-m") + 1], "6G")
         self.assertEqual(args[args.index("-smp") + 1], "6")
         with self.assertRaises(ValueError):
             config.development({"NAME": "../other"}, self.root)
+        with self.assertRaises(ValueError):
+            config.development({"RUNNER": "invalid"}, self.root)
+        with self.assertRaises(ValueError):
+            config.runner_mode("invalid")
 
     def test_interactive_configs_clear_fail_regex_while_templates_keep_it(self):
         for accel in ("kvm", "tcg"):
             with qemu.template(accel).open("rb") as stream:
                 self.assertTrue(tomllib.load(stream)["fail_regex"])
             self.assertEqual(tomllib.loads(qemu.interactive(accel))["fail_regex"], [])
-        dev = config.Dev(self.root, "example", 1 << 30, "3G", 4, "tcg", False)
+        dev = config.Dev(self.root, "example", 1 << 30, "3G", 4, "tcg", False, "xtask")
         rendered = tomllib.loads(qemu.configured(dev))
         self.assertEqual(rendered["fail_regex"], [])
         self.assertEqual(rendered["args"][rendered["args"].index("-m") + 1], "3G")
         self.assertEqual(rendered["args"][rendered["args"].index("-smp") + 1], "4")
+
+    def test_direct_command_wires_rootfs_policy_and_uefi(self):
+        image_path = self.root / "rootfs.img"
+        ovmf_code = self.root / "code.fd"
+        vars_fd = self.root / "vars.fd"
+        esp_dir = self.root / "esp"
+
+        disposable_cmd = qemu.direct_command(
+            "tcg", image_path, ovmf_code, vars_fd, esp_dir, persist=False
+        )
+        self.assertEqual(disposable_cmd[0], "qemu-system-x86_64")
+        self.assertIn(
+            f"id=disk0,if=none,format=raw,file={image_path},snapshot=on",
+            disposable_cmd,
+        )
+        self.assertIn(f"if=pflash,format=raw,unit=0,readonly=on,file={ovmf_code}", disposable_cmd)
+        self.assertIn(f"if=pflash,format=raw,unit=1,file={vars_fd}", disposable_cmd)
+        self.assertIn(f"format=raw,file=fat:rw:{esp_dir}", disposable_cmd)
+
+        persist_cmd = qemu.direct_command(
+            "tcg",
+            image_path,
+            ovmf_code,
+            vars_fd,
+            esp_dir,
+            memory="3G",
+            cpus=4,
+            persist=True,
+        )
+        self.assertEqual(persist_cmd[persist_cmd.index("-m") + 1], "3G")
+        self.assertEqual(persist_cmd[persist_cmd.index("-smp") + 1], "4")
+        self.assertIn(f"id=disk0,if=none,format=raw,file={image_path}", persist_cmd)
+        self.assertFalse(any("snapshot=on" in arg for arg in persist_cmd))
 
     def test_failed_resize_preserves_original(self):
         lock = self.root / "vm.lock"
