@@ -6,7 +6,7 @@ import tempfile
 import tomllib
 from pathlib import Path
 
-from .config import ROOT, Dev, workspace
+from .config import CACHE, ROOT, Dev, workspace
 from .image import development_disk, disposable, locked
 
 
@@ -39,16 +39,34 @@ def template(accel: str) -> Path:
     return ROOT / "configs" / f"qemu-{accel}-x86_64.toml"
 
 
-def configured(dev: Dev) -> str:
-    with template(dev.accel).open("rb") as stream:
+def _render_interactive(
+    accel: str, *, memory: str | None = None, cpus: int | None = None
+) -> str:
+    with template(accel).open("rb") as stream:
         config = tomllib.load(stream)
     args = config["args"]
-    for flag, value in (("-m", dev.memory), ("-smp", str(dev.cpus))):
-        args[args.index(flag) + 1] = value
+    for flag, value in (
+        ("-m", memory),
+        ("-smp", None if cpus is None else str(cpus)),
+    ):
+        if value is not None:
+            args[args.index(flag) + 1] = value
+    # Interactive shells (especially OMP rendering Rust source/docs) frequently
+    # emit the literal word "panic". Keep fail_regex in templates for automated
+    # `make test` runs, but strip it here so ostool does not kill QEMU mid-frame.
+    config.pop("fail_regex", None)
     # The templates contain only flat arrays of strings and booleans.
     return "".join(
         f"{key} = {json.dumps(value, ensure_ascii=False)}\n" for key, value in config.items()
     )
+
+
+def interactive(accel: str = "auto") -> str:
+    return _render_interactive(accel)
+
+
+def configured(dev: Dev) -> str:
+    return _render_interactive(dev.accel, memory=dev.memory, cpus=dev.cpus)
 
 
 def command(config: Path, image: Path, *, dev: Dev | None = None) -> list[str | Path]:
@@ -72,8 +90,14 @@ def command(config: Path, image: Path, *, dev: Dev | None = None) -> list[str | 
 
 
 def run():
-    with disposable(api=True) as image:
-        sp.run(command(template("auto"), image), cwd=workspace(), check=True)
+    CACHE.mkdir(parents=True, exist_ok=True)
+    with (
+        disposable(api=True) as image,
+        tempfile.TemporaryDirectory(dir=CACHE, prefix=".work.") as tmp,
+    ):
+        config = Path(tmp) / "qemu.toml"
+        config.write_text(interactive("auto"))
+        sp.run(command(config, image), cwd=workspace(), check=True)
 
 
 def develop(dev: Dev, action: str):
