@@ -33,14 +33,14 @@ class HarnessTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             config.development({"NAME": "../other"}, self.root)
 
-    def test_interactive_configs_strip_fail_regex_while_templates_keep_it(self):
+    def test_interactive_configs_clear_fail_regex_while_templates_keep_it(self):
         for accel in ("kvm", "tcg"):
             with qemu.template(accel).open("rb") as stream:
-                self.assertIn("fail_regex", tomllib.load(stream))
-            self.assertNotIn("fail_regex", tomllib.loads(qemu.interactive(accel)))
+                self.assertTrue(tomllib.load(stream)["fail_regex"])
+            self.assertEqual(tomllib.loads(qemu.interactive(accel))["fail_regex"], [])
         dev = config.Dev(self.root, "example", 1 << 30, "3G", 4, "tcg", False)
         rendered = tomllib.loads(qemu.configured(dev))
-        self.assertNotIn("fail_regex", rendered)
+        self.assertEqual(rendered["fail_regex"], [])
         self.assertEqual(rendered["args"][rendered["args"].index("-m") + 1], "3G")
         self.assertEqual(rendered["args"][rendered["args"].index("-smp") + 1], "4")
 

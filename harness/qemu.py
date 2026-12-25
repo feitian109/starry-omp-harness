@@ -53,8 +53,9 @@ def _render_interactive(
             args[args.index(flag) + 1] = value
     # Interactive shells (especially OMP rendering Rust source/docs) frequently
     # emit the literal word "panic". Keep fail_regex in templates for automated
-    # `make test` runs, but strip it here so ostool does not kill QEMU mid-frame.
-    config.pop("fail_regex", None)
+    # `make test` runs, but clear it to [] here (ostool requires the field to be
+    # present) so ostool does not kill QEMU mid-frame.
+    config["fail_regex"] = []
     # The templates contain only flat arrays of strings and booleans.
     return "".join(
         f"{key} = {json.dumps(value, ensure_ascii=False)}\n" for key, value in config.items()
